@@ -2,10 +2,9 @@ import argparse
 import csv
 import functools
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Union, Callable, Dict, Type, List
-
-import numpy as np
 
 from pyfastcdc.cy import FastCDC as FastCDC_cy
 from pyfastcdc.py import FastCDC as FastCDC_py
@@ -13,9 +12,12 @@ from pyfastcdc.py import FastCDC as FastCDC_py
 FastCDC = Union[FastCDC_cy, FastCDC_py]
 HERE = Path(__file__).absolute().parent
 DEFAULT_BENCHMARK_DIR = HERE / 'benchmark'
+DEFAULT_ROUNDS = 10
 
 
 def create_random_file(filename: Path, size: int, seed: int):
+	import numpy as np
+
 	rng = np.random.default_rng(seed)
 	chunk_size = 1024 * 1024
 
@@ -73,11 +75,21 @@ class TestCutStream(TestChunkerFunction):
 				pass
 
 
-def measure_time_cost(func: Callable[[], None], round_cnt: int) -> float:
-	start_time = time.time()
-	for _ in range(round_cnt):
-		func()
-	return (time.time() - start_time) / round_cnt
+@dataclass
+class BenchmarkCase:
+	file_path: Path
+	file_size: int
+	cdc: FastCDC
+	impl_name: str
+	chunker_name: str
+	chunker_type: Type[TestChunkerFunction]
+	total_sec: float = 0.0
+
+
+def measure_time_cost(func: Callable[[], None]) -> float:
+	start_time = time.perf_counter()
+	func()
+	return time.perf_counter() - start_time
 
 
 def ensure_random_file(file_path: Path, size: int, seed: int = 0):
@@ -88,7 +100,7 @@ def ensure_random_file(file_path: Path, size: int, seed: int = 0):
 	return file_path
 
 
-def benchmark(benchmark_dir: Path, output_csv_path: Path, test_files: List[str]):
+def benchmark(benchmark_dir: Path, output_csv_path: Path, test_files: List[str], rounds: int = DEFAULT_ROUNDS):
 	if 'rand_100M.bin' in test_files:
 		ensure_random_file(benchmark_dir / 'rand_100M.bin', 100 * 1024 * 1024, 0)
 	if 'rand_1G.bin' in test_files:
@@ -96,7 +108,6 @@ def benchmark(benchmark_dir: Path, output_csv_path: Path, test_files: List[str])
 	if 'rand_10G.bin' in test_files:
 		ensure_random_file(benchmark_dir / 'rand_10G.bin', 10 * 1024 * 1024 * 1024, 0)
 
-	test_files = [benchmark_dir / name for name in test_files]
 	avg_sizes = [
 		4 * 1024,
 		8 * 1024,
@@ -120,32 +131,55 @@ def benchmark(benchmark_dir: Path, output_csv_path: Path, test_files: List[str])
 		'cut_stream': TestCutStream,
 	}
 
+	cases_by_file: List[List[BenchmarkCase]] = []
+	for test_file in test_files:
+		file_path = benchmark_dir / test_file
+		file_size = file_path.stat().st_size
+		cases = []
+		for avg_size in avg_sizes:
+			for impl_name, impl_class in impl_classes.items():
+				cdc = impl_class(avg_size)
+				for chunker_name, chunker_type in chunker_funcs.items():
+					cases.append(BenchmarkCase(file_path, file_size, cdc, impl_name, chunker_name, chunker_type))
+		cases_by_file.append(cases)
+
+	cases_per_round = sum(len(cases) for cases in cases_by_file)
+	for round_index in range(rounds):
+		case_index = 0
+		for cases in cases_by_file:
+			for case in cases:
+				chunker_func = case.chunker_type(case.cdc, case.file_path)
+				chunker_func.init()
+				cost_sec = measure_time_cost(chunker_func.run)
+				case.total_sec += cost_sec
+				case_index += 1
+				mib_per_sec = case.file_size / cost_sec / 1024 / 1024
+				print(
+					f'Round {round_index + 1}/{rounds} [{case_index}/{cases_per_round}] '
+					f'{case.file_path.name} {case.chunker_name} ({case.impl_name}, avg_size={case.cdc.avg_size}) '
+					f'{cost_sec * 1000:.2f} ms, {mib_per_sec:.2f} MiB/s',
+					flush=True,
+				)
+			read_file_cached.cache_clear()
+
 	with open(output_csv_path, 'w', encoding='utf8', newline='') as f:
 		writer = csv.DictWriter(f, fieldnames=['file_name', 'file_size', 'avg_size', 'impl', 'func', 'cost_ms', 'mib_per_sec'])
 		writer.writeheader()
 
-		for test_file_path in test_files:
-			for avg_size in avg_sizes:
-				for impl_name, impl_class in impl_classes.items():
-					cdc = impl_class(avg_size)
-					for chunker_name, chunker_func_type in chunker_funcs.items():
-						chunker_func = chunker_func_type(cdc, test_file_path)
-						chunker_func.init()
-						cost_sec = measure_time_cost(chunker_func.run, 10)
-						file_size = test_file_path.stat().st_size
-						mib_per_sec = file_size / cost_sec / 1024 / 1024
-						row = {
-							'file_name': test_file_path.name,
-							'file_size': file_size,
-							'avg_size': avg_size,
-							'impl': impl_name,
-							'func': chunker_name,
-							'cost_ms': round(cost_sec * 1000, 6),
-							'mib_per_sec': round(mib_per_sec, 6),
-						}
-						print(row)
-						writer.writerow(row)
-			read_file_cached.cache_clear()
+		for cases in cases_by_file:
+			for case in cases:
+				cost_sec = case.total_sec / rounds
+				mib_per_sec = case.file_size / cost_sec / 1024 / 1024
+				row = {
+					'file_name': case.file_path.name,
+					'file_size': case.file_size,
+					'avg_size': case.cdc.avg_size,
+					'impl': case.impl_name,
+					'func': case.chunker_name,
+					'cost_ms': round(cost_sec * 1000, 6),
+					'mib_per_sec': round(mib_per_sec, 6),
+				}
+				writer.writerow(row)
 
 
 def main():
@@ -153,10 +187,13 @@ def main():
 	parser.add_argument('--test-files', nargs='+', default=['rand_100M.bin', 'rand_1G.bin', 'rand_10G.bin'])
 	parser.add_argument('--benchmark-dir', type=Path, default=DEFAULT_BENCHMARK_DIR)
 	parser.add_argument('--output-csv', type=Path, default=DEFAULT_BENCHMARK_DIR / 'result.csv')
+	parser.add_argument('--rounds', type=int, default=DEFAULT_ROUNDS, help='number of rounds over all benchmark cases (default: %(default)s)')
 	args = parser.parse_args()
+	if args.rounds < 1:
+		parser.error('--rounds must be at least 1')
 
 	init_benchmark_dir(args.benchmark_dir)
-	benchmark(args.benchmark_dir, args.output_csv, args.test_files)
+	benchmark(args.benchmark_dir, args.output_csv, args.test_files, args.rounds)
 
 
 if __name__ == '__main__':
