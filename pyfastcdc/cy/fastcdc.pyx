@@ -12,7 +12,7 @@ from pyfastcdc.cy.chunk cimport Chunk
 from pyfastcdc.cy.constants cimport GEAR, GEAR_LS, MASKS
 from pyfastcdc.utils import ReadintoFunc
 
-cdef struct _Config:
+cdef struct _Config 'pyfastcdc_cut_config':
 	uint32_t avg_size
 	uint32_t min_size
 	uint32_t max_size
@@ -117,15 +117,30 @@ cdef class FastCDC:
 		return self.config.max_size
 
 
-cdef struct _CutResult:
+cdef struct _CutResult 'pyfastcdc_cut_result':
 	uint64_t gear_hash
 	uint64_t cut_offset
+
+
+# Align _cut_gear to 64 bytes to stabilize its loops' offsets within instruction cache lines
+cdef extern from *:
+	"""
+	#if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+	#include <stdint.h>
+
+	struct pyfastcdc_cut_config;
+	struct pyfastcdc_cut_result;
+	static struct pyfastcdc_cut_result pyfastcdc_cut_gear(
+	    const struct pyfastcdc_cut_config *, const uint8_t *, uint64_t
+	) __attribute__((aligned(64)));
+	#endif
+	"""
 
 
 @cython.boundscheck(False)
 @cython.wraparound(False)
 @cython.cdivision(True)
-cdef _CutResult _cut_gear(const _Config* config, const uint8_t* buf, uint64_t buf_len) noexcept nogil:
+cdef _CutResult _cut_gear 'pyfastcdc_cut_gear'(const _Config* config, const uint8_t* buf, uint64_t buf_len) noexcept nogil:
 	cdef uint64_t remaining = buf_len
 	if remaining <= config.min_size:
 		return _CutResult(0, remaining)
