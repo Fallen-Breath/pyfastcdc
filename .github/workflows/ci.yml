@@ -10,8 +10,7 @@ on:
       - 'tests/**'
       - 'MANIFEST.in'
       - 'pyproject.toml'
-      - 'requirements.*.txt'
-      - 'requirements.dev.txt'
+      - 'requirements*.txt'
       - 'setup.py'
   pull_request:
   workflow_dispatch:
