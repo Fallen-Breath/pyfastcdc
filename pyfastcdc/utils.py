@@ -1,8 +1,10 @@
+import io
 import math
 import mmap
 import os
+import sys
 from pathlib import Path
-from typing import Callable, Union, Optional
+from typing import Callable, Union, Optional, ClassVar, Dict, Any, Tuple
 
 from pyfastcdc.common import BinaryStreamReader
 
@@ -41,25 +43,44 @@ def create_readinto_func(stream: BinaryStreamReader) -> ReadintoFunc:
 	raise TypeError('stream must be readable')
 
 
-class MmapFile:
-	def __init__(self, file_path: Union[str, bytes, Path]):
-		self.__mmap_obj: Optional[mmap.mmap] = None
-		self.__data = memoryview(b'')
-		self.__open(file_path)
+class FileMapper:
+	__MIN_WINDOW_SIZE: ClassVar[int] = 32 * 1048576
+	__MMAP_EXTRA_KWARGS: ClassVar[Dict[str, Any]] = {'trackfd': False} if sys.version_info >= (3, 13) and os.name != 'nt' else {}
 
-	def __open(self, file_path: Union[str, bytes, Path]):
-		file_size = os.path.getsize(file_path)
-		if file_size == 0:
-			return
+	def __init__(self, file_path: Union[str, bytes, Path], lookahead: int):
+		self.__file: Optional[io.FileIO] = None
+		self.__file = open(file_path, 'rb', buffering=0)
+		self.__file_size: int = os.fstat(self.__file.fileno()).st_size
+		if self.__file_size == 0:
+			self.close()
 
-		with open(file_path, 'rb') as f:
-			self.__mmap_obj = mmap.mmap(f.fileno(), length=file_size, access=mmap.ACCESS_READ)
-			self.__data = memoryview(self.__mmap_obj)
+		granularity = mmap.ALLOCATIONGRANULARITY
+		window_size = max(self.__MIN_WINDOW_SIZE, 4 * lookahead, lookahead + granularity)
+		self.__granularity = granularity
+		self.__window_size = (window_size + granularity - 1) // granularity * granularity
 
 	@property
-	def data(self) -> memoryview:
-		return self.__data
+	def file_size(self) -> int:
+		return self.__file_size
+
+	def map_window(self, offset: int) -> Tuple[int, memoryview]:
+		if self.__file is None:
+			raise ValueError('file mapper is closed')
+		if not (0 <= offset < self.__file_size):
+			raise ValueError(f'offset {offset} is out of range [0, {self.__file_size})')
+		window_start = offset - offset % self.__granularity
+		window_len = min(self.__window_size, self.__file_size - window_start)
+		mmap_obj = mmap.mmap(self.__file.fileno(), window_len, access=mmap.ACCESS_READ, offset=window_start, **self.__MMAP_EXTRA_KWARGS)
+		return window_start, memoryview(mmap_obj)
+
+	def close(self):
+		if self.__file is not None:
+			self.__file.close()
+			self.__file = None
+
+	def __del__(self):
+		self.close()
 
 
-def create_mmap_from_file(file_path: Union[str, bytes, Path]) -> MmapFile:
-	return MmapFile(file_path)
+def create_file_mapper(file_path: Union[str, bytes, Path], lookahead: int) -> FileMapper:
+	return FileMapper(file_path, lookahead)

@@ -82,6 +82,12 @@ class FastCDC:
 		"""
 		Cut the given file with FastCDC algorithm
 
+		.. note::
+
+			If references to chunk ``data`` are kept, the parts of the file they belong to stay mapped in memory.
+			On Python < 3.13 or on Windows, each of these mapped parts also holds a duplicated file descriptor (handle),
+			which counts towards the open file limit of the process
+
 		:param file_path: Path to the file to be processed. It should be a readable regular file
 		:return: An iterator that yields ``Chunk`` objects
 		"""
@@ -142,8 +148,8 @@ class Chunk:
 
 	.. note::
 
-		For chunks generated from ``cut_files()``, this memory view will be pointed to part of an mmap object of the input file,
-		which means the mmap object won't be released until all references to the generated chunk objects are released
+		For chunks generated from ``cut_file()``, this memory view is pointed to a read-only mmap of the input file.
+		It stays valid as long as it's referenced, and the mapped memory it belongs to won't be released until then
 	"""
 
 	gear_hash: int

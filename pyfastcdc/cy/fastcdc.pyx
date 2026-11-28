@@ -207,12 +207,70 @@ cdef class BufferChunker:
 		return self
 
 
-cdef class FileMmapChunker(BufferChunker):
-	cdef object mmap_file
+cdef class FileMmapChunker:
+	cdef object fastcdc
+	cdef const _Config * config
+	cdef object file_mapper
+	cdef uint64_t file_size
+	cdef uint64_t offset
+
+	cdef memoryview window
+	cdef const uint8_t[:] window_view
+	cdef uint64_t window_start
+	cdef uint64_t window_end
 
 	def __init__(self, fastcdc: FastCDC, file_path: Union[str, bytes, Path]):
-		self.mmap_file = utils.create_mmap_from_file(file_path)
-		BufferChunker.__init__(self, fastcdc, self.mmap_file.data)
+		self.fastcdc = fastcdc  # keep ref
+		self.config = &fastcdc.config
+		self.file_mapper = utils.create_file_mapper(file_path, fastcdc.config.max_size)
+		self.file_size = self.file_mapper.file_size
+		self.offset = 0
+
+		self.window = None
+		self.window_view = None
+		self.window_start = 0
+		self.window_end = 0
+
+	def __next__(self) -> Chunk:
+		if self.offset >= self.file_size:
+			self.__release()
+			raise StopIteration()
+		if self.offset + self.config.max_size > self.window_end and self.window_end < self.file_size:
+			self.__advance_window()
+
+		cdef const uint8_t[:] window_view = self.window_view
+		cdef uint64_t window_pos = self.offset - self.window_start
+		cdef const uint8_t* remaining_buf = &window_view[0] + window_pos
+		cdef uint64_t remaining_len = self.window_end - self.offset
+		cdef _CutResult res
+		with nogil:
+			res = _cut_gear(self.config, remaining_buf, remaining_len)
+
+		chunk = Chunk._cy_create(
+			offset=self.offset,
+			length=res.cut_offset,
+			data=self.window[window_pos:window_pos + res.cut_offset],
+			gear_hash=res.gear_hash,
+		)
+		self.offset += res.cut_offset
+		return chunk
+
+	cdef __advance_window(self):
+		window_start, window = self.file_mapper.map_window(self.offset)
+		self.window = window
+		self.window_view = window
+		self.window_start = window_start
+		self.window_end = self.window_start + len(window)
+		if self.window_end >= self.file_size:
+			self.file_mapper.close()
+
+	cdef __release(self):
+		self.window = None
+		self.window_view = None
+		self.file_mapper.close()
+
+	def __iter__(self):
+		return self
 
 
 cdef class StreamChunker:

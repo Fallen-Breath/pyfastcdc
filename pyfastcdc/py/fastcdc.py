@@ -205,10 +205,45 @@ class BufferChunker(Iterator[Chunk]):
 		return chunk
 
 
-class FileMmapChunker(BufferChunker):
+class FileMmapChunker(Iterator[Chunk]):
 	def __init__(self, config: _Config, file_path: Union[str, bytes, Path]):
-		self.mmap_file = utils.create_mmap_from_file(file_path)
-		super().__init__(config, self.mmap_file.data)
+		self.config = config
+		self.file_mapper = utils.create_file_mapper(file_path, config.max_size)
+		self.file_size = self.file_mapper.file_size
+		self.offset = 0
+
+		self.window: Optional[memoryview] = None
+		self.window_start = 0
+		self.window_end = 0
+
+	def __next__(self) -> Chunk:
+		if self.offset >= self.file_size:
+			self.__release()
+			raise StopIteration()
+		if self.offset + self.config.max_size > self.window_end and self.window_end < self.file_size:
+			self.__advance_window()
+
+		window_pos = self.offset - self.window_start
+		res = _cut_gear(self.config, self.window[window_pos:])
+
+		chunk = Chunk(
+			offset=self.offset,
+			length=res.cut_offset,
+			data=self.window[window_pos:window_pos + res.cut_offset],
+			gear_hash=res.gear_hash,
+		)
+		self.offset += res.cut_offset
+		return chunk
+
+	def __advance_window(self):
+		self.window_start, self.window = self.file_mapper.map_window(self.offset)
+		self.window_end = self.window_start + len(self.window)
+		if self.window_end >= self.file_size:
+			self.file_mapper.close()
+
+	def __release(self):
+		self.window = None
+		self.file_mapper.close()
 
 
 class StreamChunker(Iterator[Chunk]):
