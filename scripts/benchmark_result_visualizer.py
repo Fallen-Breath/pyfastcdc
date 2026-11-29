@@ -42,6 +42,7 @@ def visualize(csv_path: Path):
 		ax.set_title(title, fontsize=16, fontweight='bold')
 		ax.set_xlabel('avg_size', fontsize=14)
 		ax.set_ylabel('MiB/s', fontsize=14)
+		ax.set_ylim(2500, 5500)
 
 		for func_name, func_group in group.groupby('func'):
 			func_group = func_group.sort_values('avg_size')
@@ -54,7 +55,7 @@ def visualize(csv_path: Path):
 				label=func_name,
 			)
 
-		ax.legend(fontsize=12)
+		ax.legend(loc='lower center', fontsize=12)
 		ax.set_xscale('log', base=2)
 
 		all_avg_sizes = sorted(group['avg_size'].unique())
