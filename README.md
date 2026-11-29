@@ -92,7 +92,7 @@ With the help of Cython, PyFastCDC can achieve near-native performance on chunki
 
 ![benchmark](https://raw.githubusercontent.com/Fallen-Breath/pyfastcdc/refs/heads/master/benchmark.png)
 
-Each test was run 10 times for averaging, achieving a maximum in-memory chunking speed of about 4.8GB/s
+Each test was run 10 times for averaging, achieving a maximum in-memory chunking speed of about 5.2GiB/s
 
 <details>
 
@@ -108,21 +108,21 @@ FastCDC parameters:
 
 Test environment:
 
-- PyFastCDC 0.2.0b1, precompiled wheel from Test PyPI, Cython 3.2.4
-- Python 3.11.14 using docker image `python:3.11`
-- Ryzen 7 6800H @ 4.55GHz, NVMe SSD, Debian 13.2
+- PyFastCDC 0.3.2b1, precompiled wheel from PyPI, Cython 3.3.2
+- Python 3.11.18 using docker image `python:3.11`
+- Ryzen 7 8745HS @ 4.94GHz, DDR5 5600MT/s, NVMe SSD, Debian 13.7
 
 Test files:
 
 - `rand_10G.bin`: 10GiB randomly generated binary data
-- [`AlmaLinux-10.1-x86_64-dvd.iso`](https://repo.almalinux.org/almalinux/10/isos/x86_64/AlmaLinux-10.1-x86_64-dvd.iso): the DVD ISO image of AlmaLinux 10.1
-- [`llvmorg-21.1.8.tar`](https://github.com/llvm/llvm-project/archive/refs/tags/llvmorg-21.1.8.tar.gz): gzip-unzipped LLVM 21.1.8 source code
+- [`AlmaLinux-10.3-x86_64-dvd.iso`](https://repo.almalinux.org/almalinux/10/isos/x86_64/AlmaLinux-10.3-x86_64-dvd.iso): the DVD ISO image of AlmaLinux 10.3
+- [`llvmorg-23.1.6.tar`](https://github.com/llvm/llvm-project/archive/refs/tags/llvmorg-23.1.6.tar.gz): gzip-unzipped LLVM 23.1.6 source code
 
 Test command:
 
 ```bash
 cd scripts
-python benchmark.py --test-files rand_10G.bin AlmaLinux-10.1-x86_64-dvd.iso llvmorg-21.1.8.tar
+python benchmark.py --test-files rand_10G.bin AlmaLinux-10.3-x86_64-dvd.iso llvmorg-23.1.6.tar
 ```
 
 </details>
